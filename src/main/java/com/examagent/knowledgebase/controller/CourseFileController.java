@@ -5,10 +5,12 @@ import com.examagent.common.security.AuthenticatedUser;
 import com.examagent.knowledgebase.service.CourseFileService;
 import com.examagent.knowledgebase.service.DocumentParseQueryService;
 import com.examagent.knowledgebase.vo.CourseFileResponse;
+import com.examagent.knowledgebase.vo.DocumentChunkResponse;
 import com.examagent.knowledgebase.vo.DocumentImageResponse;
 import com.examagent.knowledgebase.vo.DocumentSectionResponse;
 import com.examagent.knowledgebase.vo.DocumentTableResponse;
 import com.examagent.knowledgebase.vo.FileParseTaskResponse;
+import com.examagent.knowledgebase.vo.RetrievalIndexSyncLogResponse;
 import java.util.List;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -46,6 +48,12 @@ public class CourseFileController {
         return ApiResponse.success(courseFileService.listByCourse(user.id(), courseId));
     }
 
+    @GetMapping("/api/courses/{courseId}/chunks")
+    public ApiResponse<List<DocumentChunkResponse>> listChunks(@AuthenticationPrincipal AuthenticatedUser user,
+                                                               @PathVariable Long courseId) {
+        return ApiResponse.success(documentParseQueryService.listChunks(user.id(), courseId));
+    }
+
     @GetMapping("/api/files/{fileId}")
     public ApiResponse<CourseFileResponse> getFile(@AuthenticationPrincipal AuthenticatedUser user,
                                                    @PathVariable Long fileId) {
@@ -80,5 +88,11 @@ public class CourseFileController {
     public ApiResponse<List<DocumentTableResponse>> listTables(@AuthenticationPrincipal AuthenticatedUser user,
                                                                @PathVariable Long fileId) {
         return ApiResponse.success(documentParseQueryService.listTables(user.id(), fileId));
+    }
+
+    @GetMapping("/api/files/{fileId}/retrieval-sync")
+    public ApiResponse<RetrievalIndexSyncLogResponse> getRetrievalSync(@AuthenticationPrincipal AuthenticatedUser user,
+                                                                       @PathVariable Long fileId) {
+        return ApiResponse.success(documentParseQueryService.getLatestSyncLog(user.id(), fileId));
     }
 }

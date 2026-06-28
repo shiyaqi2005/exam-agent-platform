@@ -71,7 +71,7 @@ API 风格	RESTful API
 ORM	Spring Data JPA 或 MyBatis Plus
 业务数据库	PostgreSQL
 缓存	Redis
-知识库检索	Elasticsearch / OpenSearch
+知识库检索	PostgreSQL + FAISS
 文件存储	MinIO / 本地对象存储
 模型调用	OpenAI-compatible API
 Agent 编排	Java 自研工作流
@@ -79,6 +79,7 @@ Agent 编排	Java 自研工作流
 API 文档	SpringDoc OpenAPI / Swagger
 监控	Micrometer + Prometheus + Grafana
 部署	Docker Compose，后期 Kubernetes
+轻量检索服务	Python + FAISS + FastAPI / Flask
 
 3.2 前端技术栈
 
@@ -97,7 +98,7 @@ UI 组件	Ant Design / Element Plus
 Chat 模型	Spring AI ChatClient
 Embedding	Spring AI EmbeddingModel / OpenAI-compatible Embedding API
 多模态理解	OCR + 多模态模型 API
-RAG 检索	BM25 + 向量检索 + Rerank
+RAG 检索	PostgreSQL 元数据过滤 + FAISS 向量召回 + Rerank
 题目生成	Prompt + 结构化 JSON 输出
 主观题批改	Rubric Prompt + LLM 评分
 内容质检	规则校验 + LLM Judge
@@ -134,7 +135,8 @@ AI 编排层
 基础设施层
   └── PostgreSQL
   └── Redis
-  └── Elasticsearch / OpenSearch
+  └── Python Retrieval Service
+  └── FAISS Index
   └── MinIO
   └── Model API
   └── OCR / Multimodal API
@@ -179,7 +181,7 @@ com.examagent
 2. Service 负责业务流程编排。
 3. Agent Workflow 负责 AI 多步骤任务编排。
 4. Model Gateway 统一封装所有模型调用。
-5. Retrieval Service 统一封装 ES / OpenSearch 检索。
+5. Retrieval Service 统一封装 PostgreSQL 元数据检索和 Python FAISS 检索服务调用。
 6. 文件解析、Embedding、索引构建必须异步化。
 7. 所有 AI 生成内容必须结构化入库。
 8. 所有 RAG 回答、出题、批改结果都要保留来源和执行日志。
@@ -256,8 +258,9 @@ GET  /api/courses/{courseId}/exam
 9. 图片 Caption 生成
 10. 文档结构化切分
 11. Embedding 生成
-12. 写入 Elasticsearch / OpenSearch
-13. 解析任务状态追踪
+12. 写入 PostgreSQL Chunk 表
+13. 调用 Python 检索服务建 FAISS 索引
+14. 解析任务状态追踪
 
 文档处理原则
 
@@ -285,9 +288,9 @@ document_chunks
 document_images
 document_tables
 document_formulas
-knowledge_base_indexes
+retrieval_index_sync_logs
 
-OpenSearch / Elasticsearch 索引结构
+FAISS 检索索引输入结构
 
 {
   "chunk_id": "string",
@@ -344,8 +347,8 @@ GET  /api/courses/{courseId}/chunks
 用户问题 / 截图
 → Query 解析
 → 判断检索类型
-→ 关键词 BM25 召回
-→ 向量 kNN 召回
+→ PostgreSQL 关键词候选过滤
+→ Python FAISS 向量召回
 → OCR / Caption 召回
 → 元数据过滤
 → Rerank
@@ -353,9 +356,9 @@ GET  /api/courses/{courseId}/chunks
 
 技术实现
 
-BM25：Elasticsearch / OpenSearch 全文检索
-向量检索：dense_vector / kNN
-混合检索：BM25 Score + Vector Score 融合
+元数据过滤：PostgreSQL 按 user_id、course_id、file_id、chapter_id 过滤候选范围
+向量检索：Python 检索服务使用 FAISS 建索引并执行 TopK 相似召回
+检索服务职责：接收 chunk、调用 embedding、维护 FAISS 索引、查询相似 chunk、返回 chunk_id 列表
 图片检索：OCR 文本 + Caption + 图片 Embedding
 表格检索：Markdown Table + 表格摘要
 公式检索：LaTeX + 公式解释文本
@@ -983,7 +986,7 @@ document_chunks
 document_images
 document_tables
 document_formulas
-knowledge_base_indexes
+retrieval_index_sync_logs
 
 7.3 笔记与图谱域
 
@@ -1099,8 +1102,8 @@ DELETE  删除
 Query 输入
 → Query 改写
 → 课程范围过滤
-→ BM25 关键词召回
-→ 向量语义召回
+→ PostgreSQL 关键词候选过滤
+→ FAISS 向量语义召回
 → OCR / Caption 内容召回
 → Rerank
 → Prompt 组装
@@ -1301,18 +1304,18 @@ user_id、course_id、exam_date
 
 目标
 
-构建 Elasticsearch / OpenSearch 知识库检索能力。
+构建 PostgreSQL + FAISS 知识库检索能力。
 
 开发内容
 
 1. 文档 Chunk 设计
 2. 文档 Chunk 入 PostgreSQL
 3. Embedding API 接入
-4. OpenSearch 索引 Mapping 设计
-5. BM25 检索
-6. 向量检索
-7. 混合检索
-8. 元数据过滤
+4. 轻量 Python 检索服务搭建
+5. FAISS 索引结构设计
+6. Chunk 推送到检索服务建索引
+7. 查询接口调用检索服务
+8. PostgreSQL 元数据过滤
 9. Rerank
 10. 来源引用
 
@@ -1576,16 +1579,16 @@ user_id、course_id、exam_date
 风险
 
 1. 用户问题召回不到正确资料。
-2. BM25 对语义问题不敏感。
+2. PostgreSQL 关键词过滤对语义问题不敏感。
 3. 向量检索对专业术语不稳定。
 4. 多课程、多用户数据可能串库。
 5. 模型可能基于错误上下文回答。
 
 解决方案
 
-1. 使用 BM25 + 向量混合检索。
+1. 使用 PostgreSQL 元数据过滤 + FAISS 向量召回 + Rerank。
 2. 强制 user_id、course_id 元数据过滤。
-3. 召回结果经过 Rerank。
+3. 检索服务仅返回 chunk_id，正文与元数据统一由主服务回表获取。
 4. 回答必须带 source_chunks。
 5. 对无资料支撑的问题要求模型明确说明。
 6. 记录 RAG 检索日志，方便调试召回效果。

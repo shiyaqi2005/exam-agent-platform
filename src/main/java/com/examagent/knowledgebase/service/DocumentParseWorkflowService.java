@@ -21,6 +21,7 @@ import com.examagent.knowledgebase.repository.DocumentSectionRepository;
 import com.examagent.knowledgebase.repository.DocumentTableRepository;
 import com.examagent.knowledgebase.repository.FileParseTaskRepository;
 import com.examagent.knowledgebase.storage.ObjectStorageService;
+import com.examagent.retrieval.service.RetrievalIndexSyncService;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -42,6 +43,8 @@ public class DocumentParseWorkflowService {
     private final DocumentParserRegistry documentParserRegistry;
     private final ObjectStorageService objectStorageService;
     private final ImageAnalysisService imageAnalysisService;
+    private final DocumentChunkService documentChunkService;
+    private final RetrievalIndexSyncService retrievalIndexSyncService;
 
     public DocumentParseWorkflowService(FileParseTaskRepository fileParseTaskRepository,
                                         CourseFileRepository courseFileRepository,
@@ -50,7 +53,9 @@ public class DocumentParseWorkflowService {
                                         DocumentTableRepository documentTableRepository,
                                         DocumentParserRegistry documentParserRegistry,
                                         ObjectStorageService objectStorageService,
-                                        ImageAnalysisService imageAnalysisService) {
+                                        ImageAnalysisService imageAnalysisService,
+                                        DocumentChunkService documentChunkService,
+                                        RetrievalIndexSyncService retrievalIndexSyncService) {
         this.fileParseTaskRepository = fileParseTaskRepository;
         this.courseFileRepository = courseFileRepository;
         this.documentSectionRepository = documentSectionRepository;
@@ -59,6 +64,8 @@ public class DocumentParseWorkflowService {
         this.documentParserRegistry = documentParserRegistry;
         this.objectStorageService = objectStorageService;
         this.imageAnalysisService = imageAnalysisService;
+        this.documentChunkService = documentChunkService;
+        this.retrievalIndexSyncService = retrievalIndexSyncService;
     }
 
     @Async("documentParseExecutor")
@@ -94,7 +101,7 @@ public class DocumentParseWorkflowService {
             documentImageRepository.deleteByFileId(courseFile.getId());
             documentTableRepository.deleteByFileId(courseFile.getId());
 
-            parsedDocument.sections().forEach(section -> {
+            List<DocumentSection> persistedSections = parsedDocument.sections().stream().map(section -> {
                 DocumentSection entity = new DocumentSection();
                 entity.setFile(courseFile);
                 entity.setSequenceNo(section.sequenceNo());
@@ -102,10 +109,10 @@ public class DocumentParseWorkflowService {
                 entity.setSlideNo(section.slideNo());
                 entity.setSectionTitle(section.sectionTitle());
                 entity.setContent(section.content());
-                documentSectionRepository.save(entity);
-            });
+                return documentSectionRepository.save(entity);
+            }).toList();
 
-            parsedDocument.tables().forEach(table -> {
+            List<DocumentTable> persistedTables = parsedDocument.tables().stream().map(table -> {
                 DocumentTable entity = new DocumentTable();
                 entity.setFile(courseFile);
                 entity.setSequenceNo(table.sequenceNo());
@@ -113,12 +120,27 @@ public class DocumentParseWorkflowService {
                 entity.setSlideNo(table.slideNo());
                 entity.setTableTitle(table.tableTitle());
                 entity.setMarkdownContent(table.markdownContent());
-                documentTableRepository.save(entity);
-            });
+                return documentTableRepository.save(entity);
+            }).toList();
 
             List<String> warnings = new ArrayList<>(parsedDocument.warnings());
+            List<DocumentImage> persistedImages = new ArrayList<>();
             for (ParsedImage parsedImage : parsedDocument.images()) {
-                persistImage(courseFile, parsedImage, localFile, warnings);
+                persistedImages.add(persistImage(courseFile, parsedImage, localFile, warnings));
+            }
+
+            List<com.examagent.knowledgebase.entity.DocumentChunk> chunks = documentChunkService.rebuildChunks(
+                    courseFile,
+                    persistedSections,
+                    persistedImages,
+                    persistedTables
+            );
+            try {
+                retrievalIndexSyncService.syncFileChunks(courseFile, chunks);
+                documentChunkService.markIndexed(chunks);
+            } catch (RuntimeException exception) {
+                documentChunkService.markIndexFailed(chunks, exception.getMessage());
+                warnings.add(exception.getMessage());
             }
 
             boolean hasWarnings = !warnings.isEmpty();
@@ -145,7 +167,7 @@ public class DocumentParseWorkflowService {
         }
     }
 
-    private void persistImage(CourseFile courseFile, ParsedImage parsedImage, Path originalFile, List<String> warnings) {
+    private DocumentImage persistImage(CourseFile courseFile, ParsedImage parsedImage, Path originalFile, List<String> warnings) {
         String objectKey = parsedImage.existingObjectKey();
         String bucket = parsedImage.existingBucket();
         Path analysisTarget = originalFile;
@@ -182,7 +204,7 @@ public class DocumentParseWorkflowService {
             image.setErrorMessage(exception.getReason());
             warnings.add(exception.getReason());
         } finally {
-            documentImageRepository.save(image);
+            image = documentImageRepository.save(image);
             if (parsedImage.content() != null) {
                 try {
                     Files.deleteIfExists(analysisTarget);
@@ -190,5 +212,6 @@ public class DocumentParseWorkflowService {
                 }
             }
         }
+        return image;
     }
 }

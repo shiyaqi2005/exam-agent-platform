@@ -45,6 +45,26 @@ services:
     volumes:
       - minio_data:/data
 
+  retrieval-service:
+    build:
+      context: ./retrieval-python-service
+      dockerfile: Dockerfile
+    container_name: exam-agent-retrieval
+    environment:
+      EMBEDDING_API_BASE_URL: ${SPRING_AI_OPENAI_BASE_URL:-https://api.openai.com/v1}
+      EMBEDDING_API_KEY: ${SPRING_AI_OPENAI_API_KEY:-placeholder-required-for-stage-one}
+      EMBEDDING_MODEL: ${RETRIEVAL_EMBEDDING_MODEL:-text-embedding-3-small}
+      INDEX_STORE_PATH: /data/retrieval_store.pkl
+    ports:
+      - "18080:8000"
+    volumes:
+      - retrieval_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
   app:
     build:
       context: .
@@ -57,6 +77,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
+      retrieval-service:
+        condition: service_healthy
     environment:
       APP_DATASOURCE_URL: jdbc:postgresql://postgres:5432/exam_agent
       APP_DATASOURCE_USERNAME: exam_agent
@@ -69,6 +91,9 @@ services:
       APP_MINIO_BUCKET: exam-agent-documents
       APP_MINIO_SECURE: false
       APP_DOCUMENT_TEMP_DIR: /tmp/exam-agent-documents
+      APP_RETRIEVAL_SERVICE_BASE_URL: http://retrieval-service:8000
+      APP_RETRIEVAL_TOP_K: 8
+      APP_RETRIEVAL_TIMEOUT_MILLIS: 10000
       APP_JWT_SECRET: ZXhhbS1hZ2VudC1wbGF0Zm9ybS1qd3Qtc2VjcmV0LW11c3QtYmUtYmFzZTY0LWVuY29kZWQ=
       APP_JWT_ACCESS_TOKEN_TTL: PT2H
       SPRING_AI_OPENAI_API_KEY: placeholder-required-for-stage-one
@@ -81,3 +106,4 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  retrieval_data:

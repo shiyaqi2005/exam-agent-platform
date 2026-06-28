@@ -3,12 +3,16 @@ package com.examagent.knowledgebase.service;
 import com.examagent.common.exception.ResourceNotFoundException;
 import com.examagent.course.service.CourseAuthorizationService;
 import com.examagent.knowledgebase.repository.CourseFileRepository;
+import com.examagent.knowledgebase.repository.DocumentChunkRepository;
 import com.examagent.knowledgebase.repository.DocumentImageRepository;
 import com.examagent.knowledgebase.repository.DocumentSectionRepository;
 import com.examagent.knowledgebase.repository.DocumentTableRepository;
 import com.examagent.knowledgebase.vo.DocumentImageResponse;
+import com.examagent.knowledgebase.vo.DocumentChunkResponse;
 import com.examagent.knowledgebase.vo.DocumentSectionResponse;
 import com.examagent.knowledgebase.vo.DocumentTableResponse;
+import com.examagent.knowledgebase.vo.RetrievalIndexSyncLogResponse;
+import com.examagent.knowledgebase.repository.RetrievalIndexSyncLogRepository;
 import java.util.List;
 import org.springframework.stereotype.Service;
 
@@ -20,17 +24,23 @@ public class DocumentParseQueryService {
     private final DocumentSectionRepository documentSectionRepository;
     private final DocumentImageRepository documentImageRepository;
     private final DocumentTableRepository documentTableRepository;
+    private final DocumentChunkRepository documentChunkRepository;
+    private final RetrievalIndexSyncLogRepository retrievalIndexSyncLogRepository;
 
     public DocumentParseQueryService(CourseFileRepository courseFileRepository,
                                      CourseAuthorizationService courseAuthorizationService,
                                      DocumentSectionRepository documentSectionRepository,
                                      DocumentImageRepository documentImageRepository,
-                                     DocumentTableRepository documentTableRepository) {
+                                     DocumentTableRepository documentTableRepository,
+                                     DocumentChunkRepository documentChunkRepository,
+                                     RetrievalIndexSyncLogRepository retrievalIndexSyncLogRepository) {
         this.courseFileRepository = courseFileRepository;
         this.courseAuthorizationService = courseAuthorizationService;
         this.documentSectionRepository = documentSectionRepository;
         this.documentImageRepository = documentImageRepository;
         this.documentTableRepository = documentTableRepository;
+        this.documentChunkRepository = documentChunkRepository;
+        this.retrievalIndexSyncLogRepository = retrievalIndexSyncLogRepository;
     }
 
     public List<DocumentSectionResponse> listSections(Long userId, Long fileId) {
@@ -81,6 +91,47 @@ public class DocumentParseQueryService {
                         table.getMarkdownContent()
                 ))
                 .toList();
+    }
+
+    public List<DocumentChunkResponse> listChunks(Long userId, Long courseId) {
+        courseAuthorizationService.requireMemberCourse(userId, courseId);
+        return documentChunkRepository.findByCourseIdOrderBySequenceNoAsc(courseId)
+                .stream()
+                .map(chunk -> new DocumentChunkResponse(
+                        chunk.getId(),
+                        chunk.getChunkId(),
+                        chunk.getFile().getId(),
+                        chunk.getFile().getOriginalFileName(),
+                        chunk.getSequenceNo(),
+                        chunk.getContentType().name(),
+                        chunk.getTitle(),
+                        chunk.getChapterTitle(),
+                        chunk.getPageNo(),
+                        chunk.getSlideNo(),
+                        chunk.getContent(),
+                        chunk.getOcrText(),
+                        chunk.getCaption(),
+                        chunk.getIndexStatus().name(),
+                        chunk.getIndexErrorMessage()
+                ))
+                .toList();
+    }
+
+    public RetrievalIndexSyncLogResponse getLatestSyncLog(Long userId, Long fileId) {
+        validateAccess(userId, fileId);
+        var log = retrievalIndexSyncLogRepository.findTopByFileIdOrderByCreatedAtDesc(fileId)
+                .orElseThrow(() -> new ResourceNotFoundException("retrieval", "Retrieval sync log not found for file: " + fileId));
+        return new RetrievalIndexSyncLogResponse(
+                log.getId(),
+                log.getFile().getId(),
+                log.getStatus().name(),
+                log.getChunkCount(),
+                log.getErrorMessage(),
+                log.getStartedAt(),
+                log.getFinishedAt(),
+                log.getCreatedAt(),
+                log.getUpdatedAt()
+        );
     }
 
     private void validateAccess(Long userId, Long fileId) {

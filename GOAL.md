@@ -33,7 +33,8 @@
 | 后端框架 | Spring Boot 3 |
 | AI 框架 | Spring AI |
 | 业务数据库 | PostgreSQL |
-| 知识库 / 检索引擎 | Elasticsearch / OpenSearch |
+| 知识库 / 检索引擎 | PostgreSQL + FAISS |
+| 轻量检索服务 | Python + FAISS + FastAPI / Flask |
 | Agent 编排 | Java 自研 Agent 工作流 |
 | 模型调用 | 大模型 API / OpenAI-compatible API |
 | 文件存储 | MinIO / 本地对象存储 |
@@ -49,7 +50,7 @@
 | 思维导图 | Mermaid / Markmap / AntV G6 |
 | 公式渲染 | KaTeX / MathJax |
 
-其中，Elasticsearch / OpenSearch 在本项目中不只是“向量库”，而是作为 **课程知识库检索引擎** 使用，负责全文检索、向量检索、混合检索、多模态内容索引和 RAG 召回。
+其中，PostgreSQL + FAISS 在本项目中不只是“向量库”，而是作为 **课程知识库检索体系** 使用：PostgreSQL 负责 chunk 与元数据存储、过滤和回表，轻量 Python 检索服务负责接收文档 chunk、调用 embedding、构建 FAISS 索引、查询相似 chunk，并返回 chunk_id 列表给主服务。
 
 ---
 
@@ -161,7 +162,7 @@ GET  /api/users/me/profile
 | 表格解析 | 提取表格并转换为 Markdown Table |
 | 文档切分 | 按章节、标题、语义段落切 chunk |
 | Embedding 生成 | 调用 embedding API 生成向量 |
-| 写入知识库 | 文本、图片描述、表格、公式等写入 ES/OpenSearch |
+| 写入知识库 | 文本、图片描述、表格、公式等写入 PostgreSQL chunk 表，并同步到 Python FAISS 检索服务 |
 | 解析任务状态 | 记录 pending/running/success/failed |
 
 ### 技术栈
@@ -177,7 +178,7 @@ GET  /api/users/me/profile
 | 图片理解 | 多模态模型 API，例如 Qwen-VL、GPT-4o 类 API |
 | 文档切分 | 自研 Chunker |
 | Embedding | Spring AI EmbeddingModel / OpenAI-compatible Embedding API |
-| 知识库写入 | Elasticsearch Java Client / OpenSearch Java Client / Spring AI VectorStore |
+| 知识库写入 | PostgreSQL + Python 检索服务 HTTP 接口 |
 | 异步处理 | Spring Task / RabbitMQ / Kafka，MVP 可先使用 Spring Task |
 | 状态管理 | PostgreSQL + Redis |
 
@@ -192,7 +193,8 @@ GET  /api/users/me/profile
 → OCR / 图片 Caption
 → 文档切分
 → 调用 Embedding API
-→ 写入 Elasticsearch / OpenSearch
+→ 写入 PostgreSQL
+→ 调用 Python 检索服务构建 / 更新 FAISS 索引
 → 更新任务状态
 ```
 
@@ -242,9 +244,9 @@ GET  /api/users/me/profile
 
 | 功能 | 说明 |
 |---|---|
-| 全文检索 | 基于 BM25 检索章节标题、专业术语、公式名 |
-| 向量检索 | 基于 embedding 做语义搜索 |
-| 混合检索 | BM25 + 向量召回融合 |
+| 关键词检索 | 基于 PostgreSQL 元数据和文本字段过滤候选内容 |
+| 向量检索 | 基于 embedding + FAISS 做语义搜索 |
+| 混合检索 | PostgreSQL 候选过滤 + FAISS 召回 + Rerank |
 | 元数据过滤 | 按用户、课程、章节、文件、页码过滤 |
 | 图片 OCR 检索 | 用图片中的 OCR 文本参与搜索 |
 | 图片 Caption 检索 | 用图片描述参与搜索 |
@@ -258,16 +260,16 @@ GET  /api/users/me/profile
 
 | 能力 | 技术 |
 |---|---|
-| 全文检索 | Elasticsearch / OpenSearch BM25 |
-| 向量检索 | dense_vector / kNN / OpenSearch k-NN |
-| 混合检索 | BM25 + kNN + score fusion |
-| 多模态检索 | OpenSearch multimodal search / 自建图文 embedding |
+| 元数据过滤 | PostgreSQL user_id、course_id、file_id、chapter_id |
+| 向量检索 | Python 检索服务 + FAISS |
+| 混合检索 | PostgreSQL 候选过滤 + FAISS + score fusion / rerank |
+| 多模态检索 | OCR / Caption / 自建图文 embedding |
 | 文本 embedding | bge / text-embedding API |
 | 图片 embedding | CLIP / SigLIP / 多模态 embedding API |
 | Rerank | bge-reranker / Cohere Rerank / Jina Reranker / LLM rerank |
 | 过滤 | user_id、course_id、file_id、content_type |
-| Java 客户端 | Elasticsearch Java Client / OpenSearch Java Client |
-| Spring AI | OpenSearchVectorStore / ChatClient |
+| Java 客户端 | Spring WebClient / OpenFeign 调用 Python 检索服务 |
+| Spring AI | EmbeddingModel / ChatClient |
 
 ### 检索流程
 
@@ -276,8 +278,8 @@ GET  /api/users/me/profile
 → Query 解析
 → 判断检索类型：文本 / 图片 / 公式 / 表格
 → 生成 query embedding
-→ BM25 关键词召回
-→ kNN 向量召回
+→ PostgreSQL 候选过滤
+→ Python FAISS 向量召回
 → OCR / Caption 召回
 → 元数据过滤
 → Rerank
@@ -310,7 +312,7 @@ GET  /api/users/me/profile
 
 | 功能 | 技术 |
 |---|---|
-| 知识召回 | Elasticsearch/OpenSearch 混合检索 |
+| 知识召回 | PostgreSQL + Python FAISS 检索服务 |
 | 内容生成 | Spring AI ChatClient |
 | Prompt 模板 | 自研 Prompt Template |
 | 结构化输出 | Java Record / DTO + Jackson |
@@ -439,13 +441,13 @@ knowledge_edge
 | 功能 | 技术 |
 |---|---|
 | 大模型调用 | Spring AI ChatClient |
-| RAG 检索 | Elasticsearch/OpenSearch 混合检索 |
+| RAG 检索 | PostgreSQL + Python FAISS 检索服务 |
 | 多模态输入 | 图片 OCR + 多模态模型 API |
 | 对话状态 | PostgreSQL + Redis |
 | 流式输出 | SSE / WebSocket |
 | Prompt 管理 | 自研 Prompt 模板 |
 | Agent 编排 | 自研工作流 |
-| 来源溯源 | ES/OpenSearch metadata |
+| 来源溯源 | PostgreSQL chunk metadata |
 
 ### 问答流程
 
@@ -499,11 +501,11 @@ Agent 问答应遵循：
 
 | 功能 | 技术 |
 |---|---|
-| 知识点召回 | Elasticsearch/OpenSearch |
+| 知识点召回 | PostgreSQL + Python FAISS 检索服务 |
 | 出题模型 | Spring AI ChatClient |
 | 结构化输出 | Java DTO / Record / Jackson |
 | 题目存储 | PostgreSQL JSONB |
-| 题目去重 | ES/OpenSearch 相似检索 / embedding |
+| 题目去重 | PostgreSQL + FAISS 相似检索 / embedding |
 | 内容质检 | LLM Judge + 规则校验 |
 | 异步生成 | Spring Task / RabbitMQ |
 | 缓存 | Redis |
@@ -633,7 +635,7 @@ Agent 问答应遵循：
 |---|---|
 | 错题存储 | PostgreSQL |
 | 错因分析 | Spring AI ChatClient |
-| 错题检索 | PostgreSQL + ES/OpenSearch |
+| 错题检索 | PostgreSQL + FAISS |
 | 变式题生成 | 智能出题模块复用 |
 | 复习调度 | Spring Scheduler |
 | 缓存统计 | Redis |
@@ -997,9 +999,9 @@ AI 生成内容可能出现格式错误、答案错误、幻觉或重复，因�
 | 功能 | 技术 |
 |---|---|
 | JSON 校验 | Jackson + Bean Validation |
-| 来源校验 | ES/OpenSearch 证据匹配 |
+| 来源校验 | PostgreSQL chunk 证据匹配 |
 | 一致性校验 | LLM Judge |
-| 重复检测 | embedding + ES/OpenSearch |
+| 重复检测 | embedding + FAISS |
 | 用户反馈 | PostgreSQL |
 | 版本管理 | PostgreSQL JSONB |
 | 人工审核 | 管理后台，后期支持 |
@@ -1061,7 +1063,7 @@ AI 生成内容可能出现格式错误、答案错误、幻觉或重复，因�
 
 # 7. 项目介绍
 
-本项目基于 Spring Boot + Spring AI 构建期末考试智能复习 Agent 平台，使用 PostgreSQL 存储用户、课程、题库、错题和学习画像等业务数据，使用 Elasticsearch/OpenSearch 构建课程知识库检索引擎，支持 BM25 全文检索、向量检索、混合检索以及 OCR/Caption/Embedding 驱动的多模态知识搜索。
+本项目基于 Spring Boot + Spring AI 构建期末考试智能复习 Agent 平台，使用 PostgreSQL 存储用户、课程、题库、错题、学习画像和文档 chunk 等业务数据，使用轻量 Python 检索服务维护 FAISS 索引，支持 PostgreSQL 元数据过滤、FAISS 向量召回、Rerank 以及 OCR/Caption/Embedding 驱动的多模态知识搜索。
 
 系统通过自研 Agent 工作流编排资料解析、知识点整理、RAG 问答、智能出题、自动批改、错题诊断和个性化复习规划等任务，形成从资料上传、知识结构化、练习批改到薄弱点强化的完整复习闭环。
 
@@ -1071,7 +1073,7 @@ AI 生成内容可能出现格式错误、答案错误、幻觉或重复，因�
 
 ```text
 1. 使用 Spring Boot + Spring AI 构建企业级 AI 后端架构。
-2. 使用 Elasticsearch / OpenSearch 实现全文检索、向量检索和混合检索。
+2. 使用 PostgreSQL + FAISS + 轻量 Python 检索服务实现课程知识检索。
 3. 支持 OCR、图片 Caption、图片 Embedding 的多模态知识检索。
 4. 自研 Agent 工作流，编排资料解析、知识整理、出题、批改、诊断等任务。
 5. 通过 PostgreSQL 建模用户、课程、题库、错题、学习画像等核心业务数据。

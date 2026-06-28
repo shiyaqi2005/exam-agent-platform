@@ -48,6 +48,11 @@ app:
       secure: ${APP_MINIO_SECURE:false}
     processing:
       temp-dir: ${APP_DOCUMENT_TEMP_DIR:/tmp/exam-agent-documents}
+  retrieval:
+    service:
+      base-url: ${APP_RETRIEVAL_SERVICE_BASE_URL}
+      top-k: ${APP_RETRIEVAL_TOP_K:8}
+      timeout-millis: ${APP_RETRIEVAL_TIMEOUT_MILLIS:10000}
 
 springdoc:
   api-docs:
