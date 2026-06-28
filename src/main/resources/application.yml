@@ -39,6 +39,15 @@ app:
     jwt:
       secret: ${APP_JWT_SECRET}
       access-token-ttl: ${APP_JWT_ACCESS_TOKEN_TTL}
+  knowledge:
+    storage:
+      endpoint: ${APP_MINIO_ENDPOINT}
+      access-key: ${APP_MINIO_ACCESS_KEY}
+      secret-key: ${APP_MINIO_SECRET_KEY}
+      bucket: ${APP_MINIO_BUCKET}
+      secure: ${APP_MINIO_SECURE:false}
+    processing:
+      temp-dir: ${APP_DOCUMENT_TEMP_DIR:/tmp/exam-agent-documents}
 
 springdoc:
   api-docs:

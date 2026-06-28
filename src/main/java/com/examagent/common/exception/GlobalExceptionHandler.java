@@ -29,6 +29,7 @@ public class GlobalExceptionHandler {
             case "CONFLICT" -> HttpStatus.CONFLICT;
             case "UNAUTHORIZED" -> HttpStatus.UNAUTHORIZED;
             case "FORBIDDEN" -> HttpStatus.FORBIDDEN;
+            case "SERVICE_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.BAD_REQUEST;
         };
         log.warn("Business error in module {}: {}", exception.getModule(), exception.getReason());

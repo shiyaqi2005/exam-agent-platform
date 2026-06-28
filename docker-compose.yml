@@ -32,6 +32,19 @@ services:
       timeout: 5s
       retries: 10
 
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: exam-agent-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
   app:
     build:
       context: .
@@ -42,12 +55,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_started
     environment:
       APP_DATASOURCE_URL: jdbc:postgresql://postgres:5432/exam_agent
       APP_DATASOURCE_USERNAME: exam_agent
       APP_DATASOURCE_PASSWORD: exam_agent
       APP_REDIS_HOST: redis
       APP_REDIS_PORT: 6379
+      APP_MINIO_ENDPOINT: http://minio:9000
+      APP_MINIO_ACCESS_KEY: minioadmin
+      APP_MINIO_SECRET_KEY: minioadmin
+      APP_MINIO_BUCKET: exam-agent-documents
+      APP_MINIO_SECURE: false
+      APP_DOCUMENT_TEMP_DIR: /tmp/exam-agent-documents
       APP_JWT_SECRET: ZXhhbS1hZ2VudC1wbGF0Zm9ybS1qd3Qtc2VjcmV0LW11c3QtYmUtYmFzZTY0LWVuY29kZWQ=
       APP_JWT_ACCESS_TOKEN_TTL: PT2H
       SPRING_AI_OPENAI_API_KEY: placeholder-required-for-stage-one
@@ -59,3 +80,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  minio_data:
