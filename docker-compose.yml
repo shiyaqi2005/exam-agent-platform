@@ -1,0 +1,61 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: exam-agent-postgres
+    environment:
+      POSTGRES_DB: exam_agent
+      POSTGRES_USER: exam_agent
+      POSTGRES_PASSWORD: exam_agent
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exam_agent -d exam_agent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4
+    container_name: exam-agent-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: exam-agent-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_DATASOURCE_URL: jdbc:postgresql://postgres:5432/exam_agent
+      APP_DATASOURCE_USERNAME: exam_agent
+      APP_DATASOURCE_PASSWORD: exam_agent
+      APP_REDIS_HOST: redis
+      APP_REDIS_PORT: 6379
+      APP_JWT_SECRET: ZXhhbS1hZ2VudC1wbGF0Zm9ybS1qd3Qtc2VjcmV0LW11c3QtYmUtYmFzZTY0LWVuY29kZWQ=
+      APP_JWT_ACCESS_TOKEN_TTL: PT2H
+      SPRING_AI_OPENAI_API_KEY: placeholder-required-for-stage-one
+      SPRING_AI_OPENAI_BASE_URL: https://api.openai.com
+      SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL: gpt-4o-mini
+    ports:
+      - "8080:8080"
+
+volumes:
+  postgres_data:
+  redis_data:
