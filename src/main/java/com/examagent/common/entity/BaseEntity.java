@@ -1,4 +1,4 @@
-package com.examagent.user.entity;
+package com.examagent.common.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.MappedSuperclass;
